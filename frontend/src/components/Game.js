@@ -1,32 +1,60 @@
+/**
+ * Game Component - Main 2048 game implementation
+ * 
+ * This component manages the game state, board logic, user interactions,
+ * and communication with the backend API for saving game progress.
+ */
+
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { gameService } from '../api/gameService';
 import './Game.css';
 
+// Board size constant - 2048 is played on a 4x4 grid
 const BOARD_SIZE = 4;
 
 const Game = () => {
-  const [board, setBoard] = useState(initializeBoard());
-  const [score, setScore] = useState(0);
-  const [gameWon, setGameWon] = useState(false);
-  const [gameOver, setGameOver] = useState(false);
-  const [gameId, setGameId] = useState(null);
-  const [isLoading, setIsLoading] = useState(false);
+  // Game state management using React hooks
+  const [board, setBoard] = useState(initializeBoard());  // 4x4 array representing game board
+  const [score, setScore] = useState(0);                   // Current game score
+  const [gameWon, setGameWon] = useState(false);           // Whether player has reached 2048
+  const [gameOver, setGameOver] = useState(false);         // Whether game is over (no moves possible)
+  const [gameId, setGameId] = useState(null);              // ID of current game session (from backend)
+  const [isLoading, setIsLoading] = useState(false);       // Loading state for API calls
   
-  const { user, logout } = useAuth();
-  const navigate = useNavigate();
+  // Authentication and navigation
+  const { user, logout } = useAuth();                      // Current user and logout function
+  const navigate = useNavigate();                          // React Router navigation hook
 
-  // Initialize empty board
+  /**
+   * Initialize an empty game board.
+   * 
+   * Creates a 4x4 array filled with zeros, then adds two random tiles (2 or 4)
+   * to start the game. This is the standard 2048 game initialization.
+   * 
+   * @returns {Array<Array<number>>} A 4x4 array representing the game board
+   */
   function initializeBoard() {
+    // Create empty 4x4 board filled with zeros
     const newBoard = Array(BOARD_SIZE).fill().map(() => Array(BOARD_SIZE).fill(0));
+    // Add two random tiles to start the game
     addRandomTile(newBoard);
     addRandomTile(newBoard);
     return newBoard;
   }
 
-  // Add random tile (2 or 4)
+  /**
+   * Add a random tile (2 or 4) to an empty cell on the board.
+   * 
+   * This function finds all empty cells (value 0), randomly selects one,
+   * and places either a 2 (90% chance) or 4 (10% chance) tile there.
+   * This is called after each valid move in 2048.
+   * 
+   * @param {Array<Array<number>>} board - The game board to add tile to
+   */
   function addRandomTile(board) {
+    // Find all empty cells (cells with value 0)
     const emptyCells = [];
     for (let i = 0; i < BOARD_SIZE; i++) {
       for (let j = 0; j < BOARD_SIZE; j++) {
@@ -36,29 +64,48 @@ const Game = () => {
       }
     }
 
+    // If there are empty cells, randomly place a tile
     if (emptyCells.length > 0) {
       const randomCell = emptyCells[Math.floor(Math.random() * emptyCells.length)];
+      // 90% chance of 2, 10% chance of 4 (standard 2048 behavior)
       board[randomCell.row][randomCell.col] = Math.random() < 0.9 ? 2 : 4;
     }
   }
 
-  // Move tiles left and merge
+  /**
+   * Move all tiles to the left and merge identical adjacent tiles.
+   * 
+   * This is the core move logic for 2048:
+   * 1. Remove all zeros (shift tiles left)
+   * 2. Merge identical adjacent tiles (doubling their value)
+   * 3. Fill remaining spaces with zeros
+   * 
+   * Example: [2, 0, 2, 4] -> [4, 4, 0, 0]
+   * 
+   * @param {Array<Array<number>>} board - The game board to move
+   * @returns {Array<Array<number>>} New board state after left move
+   */
   function moveLeft(board) {
     const newBoard = board.map(row => {
+      // Step 1: Remove all zeros (shift tiles left)
       const filtered = row.filter(val => val !== 0);
+      
+      // Step 2: Merge identical adjacent tiles
       const merged = [];
       let i = 0;
 
       while (i < filtered.length) {
+        // If current tile matches next tile, merge them (double the value)
         if (i < filtered.length - 1 && filtered[i] === filtered[i + 1]) {
-          merged.push(filtered[i] * 2);
-          i += 2;
+          merged.push(filtered[i] * 2);  // Merge: 2+2=4, 4+4=8, etc.
+          i += 2;  // Skip both merged tiles
         } else {
-          merged.push(filtered[i]);
+          merged.push(filtered[i]);  // Keep tile as-is
           i += 1;
         }
       }
 
+      // Step 3: Fill remaining spaces with zeros to maintain board size
       while (merged.length < BOARD_SIZE) {
         merged.push(0);
       }
@@ -69,49 +116,81 @@ const Game = () => {
     return newBoard;
   }
 
-  // Rotate board 90 degrees clockwise
+  /**
+   * Rotate board 90 degrees clockwise.
+   * 
+   * Used to convert UP/DOWN/RIGHT moves into LEFT moves.
+   * This allows us to reuse moveLeft() for all directions.
+   * 
+   * @param {Array<Array<number>>} board - Board to rotate
+   * @returns {Array<Array<number>>} Rotated board
+   */
   function rotateBoard(board) {
+    // Transpose (columns become rows) and reverse each row
     return board[0].map((_, index) =>
       board.map(row => row[index]).reverse()
     );
   }
 
-  // Rotate board counter-clockwise
+  /**
+   * Rotate board 90 degrees counter-clockwise.
+   * 
+   * Used for UP moves - rotates counter-clockwise, moves left, then rotates back.
+   * 
+   * @param {Array<Array<number>>} board - Board to rotate
+   * @returns {Array<Array<number>>} Rotated board
+   */
   function rotateBoardCounter(board) {
+    // Transpose and reverse differently than clockwise rotation
     return board[0].map((_, index) =>
       board.map(row => row[BOARD_SIZE - 1 - index])
     );
   }
 
-  // Move tiles in different directions
+  /**
+   * Move tiles in specified direction.
+   * 
+   * Converts all directions (UP, DOWN, RIGHT) into LEFT moves using rotations.
+   * Only adds a new random tile if the board actually changed (valid move).
+   * 
+   * @param {Array<Array<number>>} board - Current game board
+   * @param {string} direction - Direction to move: 'LEFT', 'RIGHT', 'UP', 'DOWN'
+   * @returns {Array<Array<number>>} New board state after move
+   */
   function move(board, direction) {
+    // Create a deep copy of the board to avoid mutating original
     let newBoard = board.map(row => [...row]);
 
     switch (direction) {
       case 'LEFT':
+        // Direct left move
         newBoard = moveLeft(newBoard);
         break;
       case 'RIGHT':
+        // Rotate 180 degrees, move left, rotate back
         newBoard = moveLeft(rotateBoard(rotateBoard(newBoard)));
         newBoard = rotateBoard(rotateBoard(newBoard));
         break;
       case 'UP':
+        // Rotate counter-clockwise, move left, rotate clockwise
         newBoard = rotateBoardCounter(newBoard);
         newBoard = moveLeft(newBoard);
         newBoard = rotateBoard(newBoard);
         break;
       case 'DOWN':
+        // Rotate clockwise, move left, rotate counter-clockwise
         newBoard = rotateBoard(newBoard);
         newBoard = moveLeft(newBoard);
         newBoard = rotateBoardCounter(newBoard);
         break;
       default:
-        return board;
+        return board;  // Invalid direction - return unchanged
     }
 
-    // Check if board changed
+    // Check if board actually changed (valid move)
     const changed = JSON.stringify(newBoard) !== JSON.stringify(board);
 
+    // Only add new tile if move was valid (board changed)
     if (changed) {
       addRandomTile(newBoard);
     }
@@ -119,78 +198,135 @@ const Game = () => {
     return newBoard;
   }
 
-  // Calculate score - just return the sum of all tiles (for display purposes)
-  // The actual score increment happens on merges
+  /**
+   * Calculate total sum of all tiles on the board.
+   * 
+   * This is used for display purposes. The actual score tracking
+   * is done by calculating increments from merges.
+   * 
+   * @param {Array<Array<number>>} board - Game board
+   * @returns {number} Sum of all tile values
+   */
   function calculateScore(board) {
     return board.reduce((total, row) => {
       return total + row.reduce((sum, cell) => sum + cell, 0);
     }, 0);
   }
   
-  // Calculate score increment from merges
+  /**
+   * Calculate score increment from tile merges.
+   * 
+   * Compares old and new board states to find merged tiles.
+   * When two tiles merge, the new merged tile value is added to score.
+   * Example: Two 4s merge to make 8 -> score increases by 8.
+   * 
+   * @param {Array<Array<number>>} board - New board state
+   * @param {Array<Array<number>>} oldBoard - Previous board state
+   * @returns {number} Score increment from merges in this move
+   */
   function calculateScoreIncrement(board, oldBoard) {
     let increment = 0;
+    // Compare each cell position
     for (let i = 0; i < BOARD_SIZE; i++) {
       for (let j = 0; j < BOARD_SIZE; j++) {
+        // If merged cell value increased and both are non-zero, it was a merge
+        // 0 -> some value is just a new tile, not a merge
         if (board[i][j] > oldBoard[i][j] && board[i][j] !== 0 && oldBoard[i][j] !== 0) {
-          // A tile increased in value, which means it was merged
-          increment += board[i][j];
+          increment += board[i][j];  // Add merged tile value to score
         }
       }
     }
     return increment;
   }
 
-  // Check if game is won
+  /**
+   * Check if player has won (reached 2048 tile).
+   * 
+   * Scans the entire board for any tile with value >= 2048.
+   * 
+   * @param {Array<Array<number>>} board - Game board to check
+   * @returns {boolean} True if any tile >= 2048, false otherwise
+   */
   function checkWin(board) {
     for (let row of board) {
       for (let cell of row) {
         if (cell >= 2048) {
-          return true;
+          return true;  // Found 2048 tile - player wins!
         }
       }
     }
     return false;
   }
 
-  // Check if game is over
+  /**
+   * Check if game is over (no valid moves possible).
+   * 
+   * Game is over when:
+   * 1. Board is full (no empty cells), AND
+   * 2. No adjacent tiles have the same value (can't merge)
+   * 
+   * @param {Array<Array<number>>} board - Game board to check
+   * @returns {boolean} True if game is over, false if moves are still possible
+   */
   function checkGameOver(board) {
-    // Check for empty cells
+    // First check: Are there any empty cells?
+    // If yes, game is not over (can still move)
     for (let row of board) {
       for (let cell of row) {
-        if (cell === 0) return false;
+        if (cell === 0) return false;  // Empty cell found - game continues
       }
     }
 
-    // Check for possible merges
+    // Second check: Are there any mergeable adjacent tiles?
+    // Check each cell with its right and bottom neighbors
     for (let i = 0; i < BOARD_SIZE; i++) {
       for (let j = 0; j < BOARD_SIZE; j++) {
         const cell = board[i][j];
+        // Check if adjacent cells have same value (can merge)
         if (
-          (j < BOARD_SIZE - 1 && board[i][j + 1] === cell) ||
-          (i < BOARD_SIZE - 1 && board[i + 1][j] === cell)
+          (j < BOARD_SIZE - 1 && board[i][j + 1] === cell) ||  // Right neighbor
+          (i < BOARD_SIZE - 1 && board[i + 1][j] === cell)     // Bottom neighbor
         ) {
-          return false;
+          return false;  // Found mergeable tiles - game continues
         }
       }
     }
 
+    // Board is full and no merges possible - game over
     return true;
   }
 
-  // Move game - wrapped in useCallback to avoid recreating on every render
+  /**
+   * Handle a game move in the specified direction.
+   * 
+   * This function:
+   * 1. Saves current board state
+   * 2. Performs the move
+   * 3. Calculates score increment from merges
+   * 4. Updates local state
+   * 5. Saves to backend (if game session exists)
+   * 6. Checks for win/game over conditions
+   * 
+   * Wrapped in useCallback to prevent unnecessary re-renders.
+   * 
+   * @param {string} direction - Direction to move: 'LEFT', 'RIGHT', 'UP', 'DOWN'
+   */
   const moveGame = useCallback(async (direction) => {
-    const oldBoard = JSON.parse(JSON.stringify(board)); // Deep copy
+    // Save current board state for score calculation
+    const oldBoard = JSON.parse(JSON.stringify(board));  // Deep copy
+    
+    // Perform the move - returns new board state
     const newBoard = move(board, direction);
     
-    // Calculate score increment from merges
+    // Calculate how much score increased from merges in this move
     const increment = calculateScoreIncrement(newBoard, oldBoard);
     const newScore = score + increment;
     
+    // Update local state with new board and score
     setBoard(newBoard);
     setScore(newScore);
 
-    // Save game state
+    // Save game state to backend if game session exists
     if (gameId) {
       try {
         await gameService.updateGame(gameId, { board: newBoard, score: newScore }, newScore);
@@ -199,14 +335,15 @@ const Game = () => {
       }
     }
 
-    // Check win condition
+    // Check if player has won (reached 2048)
     if (!gameWon && checkWin(newBoard)) {
-      setGameWon(true);
+      setGameWon(true);  // Show win message
     }
 
-    // Check game over
+    // Check if game is over (no moves possible)
     if (checkGameOver(newBoard)) {
-      setGameOver(true);
+      setGameOver(true);  // Show game over message
+      // End game session in backend
       if (gameId) {
         try {
           await gameService.endGame(gameId);
@@ -217,10 +354,19 @@ const Game = () => {
     }
   }, [board, score, gameId, gameWon]);
 
-  // Handle keyboard input
+  /**
+   * Handle keyboard input for game moves.
+   * 
+   * Maps arrow key presses to game directions and triggers moves.
+   * Prevents default browser scrolling behavior for arrow keys.
+   * 
+   * @param {KeyboardEvent} e - Keyboard event from window
+   */
   const handleKeyDown = useCallback((e) => {
+    // Ignore input if game is over
     if (gameOver) return;
 
+    // Map keyboard arrow keys to game directions
     const directionMap = {
       ArrowLeft: 'LEFT',
       ArrowRight: 'RIGHT',
@@ -228,46 +374,65 @@ const Game = () => {
       ArrowDown: 'DOWN',
     };
 
+    // Check if pressed key is an arrow key
     const direction = directionMap[e.key];
     if (direction) {
-      e.preventDefault();
-      moveGame(direction);
+      e.preventDefault();  // Prevent browser default behavior (scrolling)
+      moveGame(direction); // Execute the move
     }
   }, [gameOver, moveGame]);
 
-  // Start new game
+  /**
+   * Start a new game session.
+   * 
+   * Resets all game state, creates a fresh board, and creates a new
+   * game session in the backend database to track this game.
+   */
   const startNewGame = async () => {
+    // Initialize fresh game board
     const newBoard = initializeBoard();
-    setBoard(newBoard);
-    setScore(0);
-    setGameWon(false);
-    setGameOver(false);
-    setGameId(null);
+    
+    // Reset all game state
+    setBoard(newBoard);       // Reset board to initial state
+    setScore(0);              // Reset score to zero
+    setGameWon(false);        // Clear win state
+    setGameOver(false);       // Clear game over state
+    setGameId(null);          // Clear previous game ID
 
-    // Create new game session
+    // Create new game session in backend
     setIsLoading(true);
     try {
       const gameData = await gameService.createGame({ board: newBoard, score: 0 });
-      setGameId(gameData.id);
+      setGameId(gameData.id);  // Store game session ID for future updates
     } catch (error) {
       console.error('Failed to create game:', error);
+      // Game continues locally even if backend save fails
     } finally {
       setIsLoading(false);
     }
   };
 
-  // Load saved game
+  // Initialize game when component mounts
   useEffect(() => {
     startNewGame();
-  }, []);
+  }, []);  // Empty dependency array - only run once on mount
 
-  // Setup keyboard listeners
+  // Set up keyboard event listeners for arrow key controls
   useEffect(() => {
     window.addEventListener('keydown', handleKeyDown);
+    // Cleanup: remove event listener when component unmounts
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleKeyDown]);
+  }, [handleKeyDown]);  // Re-setup if handleKeyDown changes
 
-  // Get tile color based on value
+  /**
+   * Get background color for a tile based on its value.
+   * 
+   * Each tile value has a specific color to create visual distinction.
+   * Colors get darker as values increase (following 2048 color scheme).
+   * 
+   * @param {number} value - Tile value (0, 2, 4, 8, 16, etc.)
+   * @returns {string} Hex color code for the tile
+   */
   const getTileColor = (value) => {
     const colors = {
       0: '#eee4da',
