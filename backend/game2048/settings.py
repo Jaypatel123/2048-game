@@ -75,8 +75,7 @@ WSGI_APPLICATION = 'game2048.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/4.2/ref/settings/#databases
 
-# Use SQLite for development to avoid PostgreSQL authentication issues
-# Comment out the SQLite config and uncomment PostgreSQL when Docker is running
+# SQLite for development (works without Docker or local PostgreSQL setup)
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
@@ -84,7 +83,11 @@ DATABASES = {
     }
 }
 
-# Uncomment below when using Docker with PostgreSQL
+# PostgreSQL Configuration - Uncomment below when Docker is running
+# To use PostgreSQL: 
+# 1. Start Docker Desktop
+# 2. Run: docker-compose up -d
+# 3. Uncomment the config below and comment out SQLite above
 # DATABASES = {
 #     'default': {
 #         'ENGINE': 'django.db.backends.postgresql',
