@@ -85,12 +85,19 @@ TEMPLATES = [
 WSGI_APPLICATION = 'game2048.wsgi.application'
 
 # Database configuration
-# Using SQLite for development - simple file-based database
-# For production, switch to PostgreSQL (see docker-compose.yml)
+# PostgreSQL database configuration - uses environment variables for credentials
+# Supports both Docker PostgreSQL (via docker-compose.yml) and local PostgreSQL
 DATABASES = {
     'default': {
-        'ENGINE': 'django.db.backends.sqlite3',  # SQLite database engine
-        'NAME': BASE_DIR / 'db.sqlite3',          # Database file location
+        'ENGINE': 'django.db.backends.postgresql',  # PostgreSQL database engine
+        'NAME': os.getenv('DB_NAME', 'game2048'),   # Database name
+        'USER': os.getenv('DB_USER', 'postgres'),   # Database user
+        'PASSWORD': os.getenv('DB_PASSWORD', 'postgres'),  # Database password
+        'HOST': os.getenv('DB_HOST', 'localhost'),  # Database host (localhost for Docker or local PG)
+        'PORT': os.getenv('DB_PORT', '5432'),       # Database port (default PostgreSQL port)
+        'OPTIONS': {
+            'connect_timeout': 10,  # Connection timeout in seconds
+        },
     }
 }
 
